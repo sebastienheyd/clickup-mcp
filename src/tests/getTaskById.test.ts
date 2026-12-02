@@ -569,3 +569,86 @@ test('getTaskById says how many replies of a thread are missing when only some w
   await mockAgent.close();
   t.mock.timers.reset();
 });
+
+test('getTaskById renders emoji reactions under comments and replies', async (t) => {
+  t.mock.timers.enable();
+  process.env.CLICKUP_API_KEY = 'test-key';
+  process.env.CLICKUP_TEAM_ID = 'team1';
+
+  const { registerTaskToolsRead } = await import('../tools/task-tools');
+
+  const mockAgent = new MockAgent();
+  mockAgent.disableNetConnect();
+  setGlobalDispatcher(mockAgent);
+  const client = mockAgent.get('https://api.clickup.com');
+
+  // No /api/v2/team interceptor: the member list promise is cached by the first test of this file.
+  client.intercept({ path: /\/api\/v2\/task\/task123\?.*/, method: 'GET' })
+    .reply(200, {
+      id: 'task123', name: 'Test Task', markdown_description: '', attachments: [],
+      creator: { username: 'creator', id: '1' }, assignees: [],
+      list: { id: 'list1', name: 'List' }, space: { id: 'space1', name: 'Space' },
+      status: { status: 'open', type: 'open' }, url: 'https://app.clickup.com/t/task123',
+      date_created: '0', date_updated: '0'
+    });
+
+  client.intercept({ path: '/api/v2/task/task123/comment', method: 'GET' })
+    .reply(200, {
+      comments: [
+        {
+          id: 'c1', date: '2000', comment: [{ text: 'Can you check?' }], comment_text: 'Can you check?',
+          user: { id: 'u2', username: 'bob' }, reply_count: 1,
+          reactions: [
+            { reaction: '1F44D', date: '2500', user: { id: 'u1', username: 'alice' } },
+            { reaction: '1F44D-1F3FB', date: '2600', user: { id: 'u3', username: 'carol' } },
+            { reaction: 'not-hex', user: { id: 'u4', username: 'dave' } },
+          ],
+        },
+        {
+          id: 'c2', date: '1000', comment: [{ text: 'No reaction here' }], comment_text: 'No reaction here',
+          user: { id: 'u2', username: 'bob' }, reply_count: 0, reactions: [],
+        },
+      ]
+    });
+
+  client.intercept({ path: '/api/v2/comment/c1/reply', method: 'GET' })
+    .reply(200, {
+      comments: [{
+        id: 'r1', date: '3000', comment: [{ text: 'Done' }], comment_text: 'Done',
+        user: { id: 'u1', username: 'alice' },
+        reactions: [{ reaction: '2705', date: '3500', user: { id: 'u2', username: 'bob' } }],
+      }]
+    });
+
+  client.intercept({ path: '/api/v2/task/task123/time_in_status', method: 'GET' })
+    .reply(200, { status_history: [], current_status: null });
+  client.intercept({ path: /\/api\/v2\/team\/team1\/time_entries.*/, method: 'GET' })
+    .reply(200, { data: [] });
+
+  const tools: Record<string, any> = {};
+  const serverStub = { tool: (name: string, _d: string, _s: any, _o: any, handler: any) => { tools[name] = handler; } } as any;
+  registerTaskToolsRead(serverStub, { user: { username: 'me', id: 'u1' } });
+
+  const result = await tools.getTaskById({ id: 'task123' });
+  const blocks: string[] = result.content.filter((b: any) => typeof b.text === 'string').map((b: any) => b.text);
+  const fullText = blocks.join('\n');
+
+  const commentReactions = blocks.find((b) => b.startsWith('Reactions: 👍 by alice'));
+  assert.ok(commentReactions, 'the comment reactions should be listed with emoji and user');
+  assert.match(commentReactions!, /^Reactions: 👍 by alice \(user_id: u1\) on \S+, 👍🏻 by carol \(user_id: u3\) on \S+, not-hex by dave \(user_id: u4\)$/);
+  assert.match(fullText, /Reactions: ✅ by bob \(user_id: u2\) on \S+/);
+
+  // Each reaction line follows the comment it belongs to
+  const parentIdx = fullText.indexOf('Can you check?');
+  const parentReactionsIdx = fullText.indexOf('Reactions: 👍');
+  const replyIdx = fullText.indexOf('↳ Reply by alice');
+  const replyReactionsIdx = fullText.indexOf('Reactions: ✅');
+  assert.ok(parentIdx < parentReactionsIdx && parentReactionsIdx < replyIdx && replyIdx < replyReactionsIdx);
+
+  // A comment without reactions gets no reaction line
+  assert.equal(blocks.filter((b) => b.startsWith('Reactions:')).length, 2);
+
+  (mockAgent as any).assertNoPendingInterceptors();
+  await mockAgent.close();
+  t.mock.timers.reset();
+});

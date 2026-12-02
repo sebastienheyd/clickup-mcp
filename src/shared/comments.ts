@@ -8,6 +8,27 @@ export interface ExistingComment {
   comment_text?: string;
   user?: { id?: number | string; username?: string };
   reply_count?: number;
+  /** Emoji reactions; `reaction` is the emoji as hex code points ("1F44D", "1F44D-1F3FB") */
+  reactions?: CommentReaction[];
+}
+
+/** One emoji reaction on a comment, as returned in the comment list and the reply list */
+export interface CommentReaction {
+  reaction?: string;
+  date?: string;
+  user?: { id?: number | string; username?: string };
+}
+
+/** "1F44D" -> "👍", "1F44D-1F3FB" -> "👍🏻"; anything else is returned as is. */
+export function reactionToEmoji(code: string | undefined): string {
+  if (!code) return "?";
+  const parts = code.split("-");
+  if (!parts.every((part) => /^[0-9a-f]{1,6}$/i.test(part))) return code;
+  try {
+    return String.fromCodePoint(...parts.map((part) => parseInt(part, 16)));
+  } catch {
+    return code;
+  }
 }
 
 /** Cursor into the comment list: the date and id of the last comment of the previous page */

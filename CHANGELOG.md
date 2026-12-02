@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `getTaskById` lists the emoji reactions of each comment and reply on a `Reactions:` line below it, with the emoji, the person (`user_id`) and the date: `Reactions: 👍 by Name (user_id: 12345) on 2026-11-30T15:17+01:00`. A reaction is often the whole answer to a comment, and without it a reader took the comment for unanswered. The reactions come with the comment and reply lists already fetched, so they cost no extra API call.
+
 ## [1.12.1] - 2026-11-17
 
 ### Added

@@ -5,7 +5,7 @@ import { ContentBlock, DatedContentEvent, ImageMetadataBlock } from "../shared/t
 import { CONFIG } from "../shared/config";
 import { isTaskId, isCustomTaskId, resolveTaskId, getSpaceDetails, getAllTeamMembers } from "../shared/utils";
 import { downloadImages } from "../shared/image-processing";
-import { ExistingComment, fetchAllTopLevelComments, fetchRepliesByComment } from "../shared/comments";
+import { ExistingComment, fetchAllTopLevelComments, fetchRepliesByComment, reactionToEmoji } from "../shared/comments";
 
 // Read-specific utility functions
 
@@ -146,6 +146,16 @@ async function loadTaskComments(id: string): Promise<DatedContentEvent[]> {
   const formatUser = (user: ExistingComment["user"]) =>
     `${user?.username ?? "unknown"} (user_id: ${user?.id ?? "unknown"})`;
 
+  // A reaction is often the whole answer to a comment ("👍" = seen, agreed):
+  // without it a reader takes the comment for unanswered.
+  const reactionsBlock = (entry: ExistingComment): ContentBlock[] => {
+    const reactions = entry.reactions ?? [];
+    if (reactions.length === 0) return [];
+    const list = reactions.map((r) =>
+      `${reactionToEmoji(r.reaction)} by ${formatUser(r.user)}${r.date ? ` on ${timestampToIso(r.date)}` : ""}`);
+    return [{ type: "text", text: `Reactions: ${list.join(", ")}` }];
+  };
+
   const commentEvents: DatedContentEvent[] = await Promise.all(
     comments.map(async (comment) => {
       // The comment_id makes the comment addressable for editComment and for
@@ -156,7 +166,7 @@ async function loadTaskComments(id: string): Promise<DatedContentEvent[]> {
       };
 
       const commentBodyBlocks: (ContentBlock | ImageMetadataBlock)[] = await convertClickUpTextItemsToToolCallResult(comment.comment ?? []);
-      const contentBlocks: (ContentBlock | ImageMetadataBlock)[] = [headerBlock, ...commentBodyBlocks];
+      const contentBlocks: (ContentBlock | ImageMetadataBlock)[] = [headerBlock, ...commentBodyBlocks, ...reactionsBlock(comment)];
 
       const replyCount = comment.reply_count ?? 0;
       if (replyCount > 0) {
@@ -167,6 +177,7 @@ async function loadTaskComments(id: string): Promise<DatedContentEvent[]> {
             text: `↳ Reply by ${formatUser(reply.user)} on ${timestampToIso(reply.date)} (comment_id: ${reply.id}):`,
           });
           contentBlocks.push(...await convertClickUpTextItemsToToolCallResult(reply.comment ?? []));
+          contentBlocks.push(...reactionsBlock(reply));
         }
         if (replies.length < replyCount) {
           // The thread has more replies than were loaded (skipped over the budget
